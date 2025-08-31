@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ant Game</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #e9deca; /* dirt-like color */
+            font-family: sans-serif;
+        }
+        #score {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            font-size: 24px;
+            color: #252525;
+        }
+        #stats {
+            position: absolute;
+            top: 40px;
+            left: 10px;
+            font-size: 18px;
+            color: #252525;
+        }
+    </style>
+</head>
+<body>
+<div id="score" style="display:none;">Score: 0</div>
+<div id="stats" style="display:none;">Level: 1 | XP: 0/10 | HP: 100/100 | DMG: 5</div>
+<canvas id="game"></canvas>
+<!-- Main Menu Overlay -->
+<div id="mainMenu" style="
+    position:fixed;left:0;top:0;width:100vw;height:100vh;
+    background:rgba(233,222,202,0.98);z-index:10;display:flex;
+    flex-direction:column;align-items:center;justify-content:center;">
+    <h1 style="font-size:64px;margin-bottom:20px;color:#252525;">Ant Game</h1>
+    <input id="usernameInput" type="text" maxlength="16" placeholder="Enter your name" style="font-size:28px;padding:10px 20px;border-radius:8px;border:1px solid #aaa;margin-bottom:24px;text-align:center;">
+    <button id="startBtn" style="font-size:32px;padding:16px 48px;border-radius:12px;border:none;background:#252525;color:#fff;cursor:pointer;">Start Game</button>
+    <p style="margin-top:40px;font-size:20px;color:#252525;">WASD or Arrow Keys to move.<br>Eat food, avoid or fight mobs!</p>
+</div>
+<button id="restartBtn" style="display:none;position:fixed;left:50%;top:60%;transform:translate(-50%,-50%);font-size:32px;padding:16px 48px;border-radius:12px;border:none;background:#252525;color:#fff;cursor:pointer;z-index:20;">
+    Restart
+</button>
+<button id="menuBtn" style="display:none;position:fixed;left:50%;top:70%;transform:translate(-50%,-50%);font-size:28px;padding:12px 40px;border-radius:12px;border:none;background:#888;color:#fff;cursor:pointer;z-index:20;">
+    Menu
+</button>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+
+let score = 0;
+let gameStarted = false;
+let gameOver = false;
+let username = "Ant";
+
+// --- Main Menu Logic ---
+const mainMenu = document.getElementById('mainMenu');
+const startBtn = document.getElementById('startBtn');
+const scoreDiv = document.getElementById('score');
+const statsDiv = document.getElementById('stats');
+const usernameInput = document.getElementById('usernameInput');
+const restartBtn = document.getElementById('restartBtn');
+const menuBtn = document.getElementById('menuBtn');
+
+// Show main menu on F5 or page reload
+window.addEventListener('beforeunload', function(e) {
+    // Reset game state so main menu shows after reload/F5
+    mainMenu.style.display = "flex";
+    scoreDiv.style.display = "none";
+    statsDiv.style.display = "none";
+    gameStarted = false;
+    // Optionally reset ant and world state here if you want a fresh start
+});
+
+startBtn.onclick = function() {
+    let name = usernameInput.value.trim();
+    username = name.length > 0 ? name : "Ant";
+    mainMenu.style.display = "none";
+    scoreDiv.style.display = "";
+    statsDiv.style.display = "";
+    // Populate the world before starting the game
+    spawnFood();
+    spawnMobs();
+    gameStarted = true;
+    loop();
+};
+
+// Ant player
+const ant = {
+    x: 4000,
+    y: 4000,
+    speed: 5,
+    angle: 0,
+    level: 1,
+    xp: 0,
+    xpToNext: 10,
+    health: 100,
+    maxHealth: 100,
+    damage: 5,
+    sizeScale: 1
+};
+
+// Food crumbs + cookies + apples
+const foods = [];
+const maxFood = 1000;
+const cookies = [];
+const maxCookies = 200;
+const apples = [];
+const maxApples = 50;
+
+// Neutral mobs
+const mobs = [];
+const maxMobs = 300;
+
+// World size
+const worldWidth = 8000;
+const worldHeight = 8000;
+
+// Generate food at random positions
+function spawnFood() {
+    while (foods.length < maxFood) {
+        // Variant logic: shadow > rainbow > gold > fresh > normal
+        let variant = null, color = 'orange', xp = 1, rainbowPhase = 0;
+        let r = Math.random();
+        if (r < 0.0002) { // 0.02% shadow
+            variant = "shadow";
+            color = "black";
+            xp = 500;
+        } else if (r < 0.0012) { // 0.1% rainbow
+            variant = "rainbow";
+            color = "red"; // will animate
+            xp = 100;
+            rainbowPhase = Math.random() * Math.PI * 2;
+        } else if (r < 0.0112) { // 1% gold
+            variant = "gold";
+            color = "gold";
+            xp = 20;
+        } else if (r < 0.0912) { // 8% fresh
+            variant = "fresh";
+            color = "#ffe066"; // brighter orange/yellow
+            xp = 3;
+        }
+        foods.push({
+            type: "crumb",
+            x: Math.random() * worldWidth,
+            y: Math.random() * worldHeight,
+            size: 6,
+            color: color,
+            xp: xp,
+            variant: variant,
+            rainbowPhase: rainbowPhase
+        });
+    }
+    while (cookies.length < maxCookies) {
+        let size = 15 + Math.random() * 25;
+        let variant = null, color = 'saddlebrown', xp = Math.floor(size / 2), rainbowPhase = 0;
+        let r = Math.random();
+        if (r < 0.0002) { // 0.02% shadow
+            variant = "shadow";
+            color = "black";
+            xp = Math.floor(size / 2) * 500;
+        } else if (r < 0.0012) { // 0.1% rainbow
+            variant = "rainbow";
+            color = "red";
+            xp = Math.floor(size / 2) * 100;
+            rainbowPhase = Math.random() * Math.PI * 2;
+        } else if (r < 0.0112) { // 1% gold
+            variant = "gold";
+            color = "gold";
+            xp = Math.floor(size / 2) * 20;
+        } else if (r < 0.0912) { // 8% fresh
+            variant = "fresh";
+            color = "#ffe066";
+            xp = Math.floor(size / 2) * 3;
+        }
+        cookies.push({
+            type: "cookie",
+            x: Math.random() * worldWidth,
+            y: Math.random() * worldHeight,
+            size: size,
+            color: color,
+            hp: Math.floor(size / 2),
+            xp: xp,
+            showHp: false,
+            variant: variant,
+            rainbowPhase: rainbowPhase
+        });
+    }
+    while (apples.length < maxApples) {
+        let size = 50 + Math.random() * 50;
+        let maxHp = Math.floor(size * 8);
+        let variant = null, color = 'red', xp = Math.floor(size), rainbowPhase = 0;
+        let r = Math.random();
+        if (r < 0.0002) { // 0.02% shadow
+            variant = "shadow";
+            color = "black";
+            xp = Math.floor(size) * 500;
+        } else if (r < 0.0012) { // 0.1% rainbow
+            variant = "rainbow";
+            color = "red";
+            xp = Math.floor(size) * 100;
+            rainbowPhase = Math.random() * Math.PI * 2;
+        } else if (r < 0.0112) { // 1% gold
+            variant = "gold";
+            color = "gold";
+            xp = Math.floor(size) * 20;
+        } else if (r < 0.0912) { // 8% fresh
+            variant = "fresh";
+            color = "#ffe066";
+            xp = Math.floor(size) * 3;
+        }
+        apples.push({
+            type: "apple",
+            x: Math.random() * worldWidth,
+            y: Math.random() * worldHeight,
+            size: size,
+            color: color,
+            hp: maxHp,
+            maxHp: maxHp,
+            xp: xp,
+            showHp: false,
+            variant: variant,
+            rainbowPhase: rainbowPhase
+        });
+    }
+}
+
+// Generate mobs at random positions
+function spawnMobs() {
+    while (mobs.length < maxMobs) {
+        // 2% chance for behemoth, else normal
+        let isBehemoth = Math.random() < 0.02;
+        let r = Math.random();
+        let mobType;
+        if (r < 0.4) {
+    mobType = "ladybug";
+} else if (r < 0.7) {
+          mobType = "beetle";
+      } else {
+          mobType = "bee";
+      }
+        if (mobType === "ladybug") {
+            mobs.push({
+                type: "ladybug",
+                x: Math.random() * worldWidth,
+                y: Math.random() * worldHeight,
+                size: isBehemoth ? 40 : 15,
+                color: isBehemoth ? '#7d3cff' : 'brown',
+                dx: (Math.random() - 0.5) * 2,
+                dy: (Math.random() - 0.5) * 2,
+                maxHealth: isBehemoth ? 400 : 30 + Math.floor(Math.random() * 40),
+                health: isBehemoth ? 400 : 30 + Math.floor(Math.random() * 40),
+                showHp: false,
+                damage: isBehemoth ? 10 : 1,
+                variant: isBehemoth ? "behemoth" : null,
+                xp: isBehemoth ? 100 : 5
+            });
+        } else if (mobType === "beetle") {
+            mobs.push({
+                type: "beetle",
+                x: Math.random() * worldWidth,
+                y: Math.random() * worldHeight,
+                size: isBehemoth ? 70 : 27,
+                color: isBehemoth ? '#7d3cff' : 'purple',
+                dx: (Math.random() - 0.5) * 1.5,
+                dy: (Math.random() - 0.5) * 1.5,
+                maxHealth: isBehemoth ? 1200 : 200,
+                health: isBehemoth ? 1200 : 200,
+                showHp: false,
+                damage: isBehemoth ? 30 : 5,
+                variant: isBehemoth ? "behemoth" : null,
+                xp: isBehemoth ? 400 : 30
+            });
+            } else if (mobType === "bee") {
+            mobs.push({
+                type: "bee",
+                x: Math.random() * worldWidth,
+                y: Math.random() * worldHeight,
+                size: isBehemoth ? 29 : 8,
+                color: isBehemoth ? '#7d3cff' : 'yellow',
+                dx: (Math.random() - 0.5) * 3,
+                dy: (Math.random() - 0.5) * 3,
+                maxHealth: isBehemoth ? 280 : 15,
+                health: isBehemoth ? 280 : 15,
+                showHp: false,
+                damage: isBehemoth ? 50 : 10,
+                variant: isBehemoth ? "behemoth" : null,
+                xp: isBehemoth ? 250 : 8
+            });
+        }
+    }
+}
+
+// Handle movement
+const keys = {};
+window.addEventListener('keydown', e => keys[e.key] = true);
+window.addEventListener('keyup', e => keys[e.key] = false);
+
+function levelUp() {
+    ant.level++;
+    ant.damage += 2;
+    ant.maxHealth += 20;
+    ant.health = ant.maxHealth;
+    ant.sizeScale += 0.2;
+    ant.xp -= ant.xpToNext; // Keep leftover XP!
+    ant.xpToNext = Math.floor(ant.xpToNext * 1.5);
+}
+
+let lastHurtTime = Date.now(); // Track last time ant was hurt
+
+function updateAnt() {
+    let dx = 0, dy = 0;
+    if(keys['w'] || keys['ArrowUp']) dy -= ant.speed;
+    if(keys['s'] || keys['ArrowDown']) dy += ant.speed;
+    if(keys['a'] || keys['ArrowLeft']) dx -= ant.speed;
+    if(keys['d'] || keys['ArrowRight']) dx += ant.speed;
+
+    ant.x += dx;
+    ant.y += dy;
+
+    if(dx !== 0 || dy !== 0) {
+        ant.angle = Math.atan2(dy, dx);
+    }
+
+    ant.x = Math.max(0, Math.min(worldWidth, ant.x));
+    ant.y = Math.max(0, Math.min(worldHeight, ant.y));
+
+    // Game Over check
+    if (ant.health <= 0 && !gameOver) {
+        ant.health = 0;
+        gameOver = true;
+        statsDiv.textContent = "GAME OVER! Press F5 to restart.";
+    }
+
+    // Check collision with crumbs
+    for(let i = foods.length - 1; i >= 0; i--) {
+        const food = foods[i];
+        let dist = Math.hypot(ant.x - food.x, ant.y - food.y);
+        if (dist < 25) {
+            foods.splice(i, 1);
+            score += food.xp; // Use food.xp for score!
+            ant.xp += food.xp;
+            // Heal a little bit when eating food
+            ant.health = Math.min(ant.maxHealth, ant.health + 5);
+            while (ant.xp >= ant.xpToNext) {
+                levelUp();
+            }
+            document.getElementById('score').textContent = "Score: " + score;
+            document.getElementById('stats').textContent =
+                `Level: ${ant.level} | XP: ${ant.xp}/${ant.xpToNext} | HP: ${Math.floor(ant.health)}/${ant.maxHealth} | DMG: ${ant.damage}`;
+        }
+    }
+
+    // Check collision with cookies
+    for (let i = cookies.length - 1; i >= 0; i--) {
+        const cookie = cookies[i];
+        let dist = Math.hypot(ant.x - cookie.x, ant.y - cookie.y);
+        if (dist < cookie.size + 25) {
+            cookie.hp -= ant.damage; // Use ant's damage
+            cookie.showHp = true;
+            if (cookie.hp <= 0) {
+                cookies.splice(i, 1);
+                score += cookie.xp;
+                ant.xp += cookie.xp;
+                // Heal a little bit when eating food
+                ant.health = Math.min(ant.maxHealth, ant.health + 5);
+                while (ant.xp >= ant.xpToNext) {
+                    levelUp();
+                }
+            }
+            document.getElementById('score').textContent = "Score: " + score;
+            document.getElementById('stats').textContent =
+                `Level: ${ant.level} | XP: ${ant.xp}/${ant.xpToNext} | HP: ${Math.floor(ant.health)}/${ant.maxHealth} | DMG: ${ant.damage}`;
+        }
+    }
+
+    // Check collision with apples
+    for (let i = apples.length - 1; i >= 0; i--) {
+        const apple = apples[i];
+        let dist = Math.hypot(ant.x - apple.x, ant.y - apple.y);
+        if (dist < apple.size + 25) {
+            apple.hp -= ant.damage; // Use ant's damage
+            apple.showHp = true;
+            if (apple.hp <= 0) {
+                apples.splice(i, 1);
+                score += apple.xp;
+                ant.xp += apple.xp;
+                // Heal a little bit when eating food
+                ant.health = Math.min(ant.maxHealth, ant.health + 5);
+                while (ant.xp >= ant.xpToNext) {
+                    levelUp();
+                }
+            }
+            document.getElementById('score').textContent = "Score: " + score;
+            document.getElementById('stats').textContent =
+                `Level: ${ant.level} | XP: ${ant.xp}/${ant.xpToNext} | HP: ${Math.floor(ant.health)}/${ant.maxHealth} | DMG: ${ant.damage}`;
+        }
+    }
+
+    // Check collision with mobs
+    for (let i = mobs.length - 1; i >= 0; i--) {
+        const mob = mobs[i];
+        let dist = Math.hypot(ant.x - mob.x, ant.y - mob.y);
+        if (dist < mob.size + 25*ant.sizeScale) {
+            ant.health -= mob.damage; // Use mob's damage property
+            lastHurtTime = Date.now(); // Update last hurt time
+            mob.health -= ant.damage;
+            mob.showHp = true;
+            if (mob.type === "bee") {
+                  mob.angered = true;
+           }
+
+            if (mob.health <= 0) {
+                ant.xp += mob.xp || (mob.type === "beetle" ? 30 : 5);
+                mobs.splice(i, 1);
+                spawnMobs();
+                while (ant.xp >= ant.xpToNext) {
+                    levelUp();
+                }
+            }
+            document.getElementById('stats').textContent =
+                `Level: ${ant.level} | XP: ${ant.xp}/${ant.xpToNext} | HP: ${Math.floor(ant.health)}/${ant.maxHealth} | DMG: ${ant.damage}`;
+        }
+    }
+
+    // Auto-heal if safe for 30 seconds
+    if (!gameOver && Date.now() - lastHurtTime > 30000 && ant.health < ant.maxHealth) {
+        ant.health = Math.min(ant.maxHealth, ant.health + 0.1); // slow regen
+        // Optionally update stats display here if you want live HP update
+        document.getElementById('stats').textContent =
+            `Level: ${ant.level} | XP: ${Math.floor(ant.xp)}/${ant.xpToNext} | HP: ${Math.floor(ant.health)}/${ant.maxHealth} | DMG: ${ant.damage}`;
+    }
+
+    ant.x = Math.max(0, Math.min(worldWidth, ant.x));
+    ant.y = Math.max(0, Math.min(worldHeight, ant.y));
+}
+
+function updateMobs() {
+    mobs.forEach(mob => {
+        if (mob.type === "beetle") {
+            // Beetle chase logic
+            let dist = Math.hypot(ant.x - mob.x, ant.y - mob.y);
+            let chaseRange = 400; // pixels
+            if (dist < chaseRange) {
+                // Move toward ant
+                let angle = Math.atan2(ant.y - mob.y, ant.x - mob.x);
+                mob.dx = Math.cos(angle) * 2;
+                mob.dy = Math.sin(angle) * 2;
+            } else {
+                // Random walk when not chasing
+                if(Math.random() < 0.02) {
+                    mob.dx = (Math.random() - 0.5) * 1.5;
+                    mob.dy = (Math.random() - 0.5) * 1.5;
+                }
+            }
+        } else if (mob.type === "bee") {
+            // Bee logic
+            if (mob.angered) {
+                // Bee chases ant aggressively
+                let angle = Math.atan2(ant.y - mob.y, ant.x - mob.x);
+                mob.dx = Math.cos(angle) * 3; // faster than beetle
+                mob.dy = Math.sin(angle) * 3;
+            } else {
+                // Passive random walk
+                if(Math.random() < 0.02) {
+                    mob.dx = (Math.random() - 0.5) * 2;
+                    mob.dy = (Math.random() - 0.5) * 2;
+                }
+            }
+        } else {
+            // Ladybug random walk
+            if(Math.random() < 0.02) {
+                mob.dx = (Math.random() - 0.5) * 3;
+                mob.dy = (Math.random() - 0.5) * 3;
+            }
+        }
+
+        // Apply movement
+        mob.x += mob.dx;
+        mob.y += mob.dy;
+
+        // World bounds
+        if(mob.x < 0 || mob.x > worldWidth) mob.dx *= -1;
+        if(mob.y < 0 || mob.y > worldHeight) mob.dy *= -1;
+    });
+}
+
+
+// Draw everything
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Camera zooms out as ant grows
+    let scale = 1 / (0.5 + ant.sizeScale * 0.25); // tweak as desired
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.scale(scale, scale);
+    ctx.translate(-ant.x, -ant.y);
+
+    ctx.strokeStyle = "#d2c6a6";
+    for(let x = 0; x < worldWidth; x += 25) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, worldHeight);
+        ctx.stroke();
+    }
+    for(let y = 0; y < worldHeight; y += 25) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(worldWidth, y);
+        ctx.stroke();
+    }
+
+    // Draw crumbs
+    foods.forEach(food => {
+        let drawColor = food.color;
+        // Animate rainbow
+        if (food.variant === "rainbow") {
+            let t = (performance.now() / 500 + food.rainbowPhase) % 1;
+            let hue = Math.floor(t * 360);
+            drawColor = `hsl(${hue},100%,50%)`;
+        }
+        // Shadow: only visible if close
+        if (food.variant === "shadow") {
+            let dist = Math.hypot(ant.x - food.x, ant.y - food.y);
+            if (dist < 200) {
+                drawColor = "black";
+            } else {
+                drawColor = "rgba(0,0,0,0.08)";
+            }
+        }
+        ctx.fillStyle = drawColor;
+        ctx.beginPath();
+        ctx.arc(food.x, food.y, food.size, 0, Math.PI*2);
+        ctx.fill();
+        // Draw variant label
+        if (food.variant === "gold") {
+            ctx.fillStyle = "gold";
+            ctx.font = "bold 11px Arial";
+            ctx.textAlign = "center";
+            ctx.fillText("Gold", food.x, food.y + food.size + 12);
+        } else if (food.variant === "fresh") {
+            ctx.fillStyle = "#ffe066";
+            ctx.font = "bold 11px Arial";
+            ctx.textAlign = "center";
+            ctx.fillText("Fresh", food.x, food.y + food.size + 12);
+        } else if (food.variant === "rainbow") {
+            ctx.fillStyle = drawColor;
+            ctx.font = "bold 11px Arial";
+            ctx.textAlign = "center";
+            ctx.fillText("Rainbow", food.x, food.y + food.size + 12);
+        } else if (food.variant === "shadow") {
+            let dist = Math.hypot(ant.x - food.x, ant.y - food.y);
+            if (dist < 200) {
+                ctx.fillStyle = "#222";
+                ctx.font = "bold 11px Arial";
+                ctx.textAlign = "center";
+                ctx.fillText("Shadow", food.x, food.y + food.size + 12);
+            }
+        }
+    });
+
+    cookies.forEach(cookie => {
+        let drawColor = cookie.color;
+        if (cookie.variant === "rainbow") {
+            let t = (performance.now() / 500 + cookie.rainbowPhase) % 1;
+            let hue = Math.floor(t * 360);
+            drawColor = `hsl(${hue},100%,50%)`;
+        }
+        if (cookie.variant === "shadow") {
+            let dist = Math.hypot(ant.x - cookie.x, ant.y - cookie.y);
+            if (dist < 200) {
+                drawColor = "black";
+            } else {
+                drawColor = "rgba(0,0,0,0.08)";
+            }
+        }
+        ctx.fillStyle = drawColor;
+        ctx.beginPath();
+        ctx.arc(cookie.x, cookie.y, cookie.size, 0, Math.PI*2);
+        ctx.fill();
+        if (cookie.showHp) {
+            ctx.fillStyle = "red";
+            ctx.fillRect(cookie.x - cookie.size, cookie.y - cookie.size - 10, cookie.size*2, 4);
+            let ratio = Math.max(0, Math.min(1, cookie.hp / (cookie.size/2)));
+            ctx.fillStyle = "lime";
+            ctx.fillRect(cookie.x - cookie.size, cookie.y - cookie.size - 10, cookie.size*2 * ratio, 4);
+        }
+        ctx.fillStyle = "black";
+        ctx.font = "12px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("Cookie", cookie.x, cookie.y + cookie.size + 15);
+        // Draw variant label
+        if (cookie.variant === "gold") {
+            ctx.fillStyle = "gold";
+            ctx.font = "bold 13px Arial";
+            ctx.fillText("Gold", cookie.x, cookie.y + cookie.size + 30);
+        } else if (cookie.variant === "fresh") {
+            ctx.fillStyle = "#ffe066";
+            ctx.font = "bold 13px Arial";
+            ctx.fillText("Fresh", cookie.x, cookie.y + cookie.size + 30);
+        } else if (cookie.variant === "rainbow") {
+            ctx.fillStyle = drawColor;
+            ctx.font = "bold 13px Arial";
+            ctx.fillText("Rainbow", cookie.x, cookie.y + cookie.size + 30);
+        } else if (cookie.variant === "shadow") {
+            let dist = Math.hypot(ant.x - cookie.x, ant.y - cookie.y);
+            if (dist < 200) {
+                ctx.fillStyle = "#222";
+                ctx.font = "bold 13px Arial";
+                ctx.fillText("Shadow", cookie.x, cookie.y + cookie.size + 30);
+            }
+        }
+    });
+
+    apples.forEach(apple => {
+        let drawColor = apple.color;
+        if (apple.variant === "rainbow") {
+            let t = (performance.now() / 500 + apple.rainbowPhase) % 1;
+            let hue = Math.floor(t * 360);
+            drawColor = `hsl(${hue},100%,50%)`;
+        }
+        if (apple.variant === "shadow") {
+            let dist = Math.hypot(ant.x - apple.x, ant.y - apple.y);
+            if (dist < 200) {
+                drawColor = "black";
+            } else {
+                drawColor = "rgba(0,0,0,0.08)";
+            }
+        }
+        ctx.fillStyle = drawColor;
+        ctx.beginPath();
+        ctx.arc(apple.x, apple.y, apple.size, 0, Math.PI*2);
+        ctx.fill();
+        if (apple.showHp) {
+            ctx.fillStyle = "red";
+            ctx.fillRect(apple.x - apple.size, apple.y - apple.size - 10, apple.size*2, 4);
+            let ratio = Math.max(0, Math.min(1, apple.hp / apple.maxHp));
+            ctx.fillStyle = "lime";
+            ctx.fillRect(apple.x - apple.size, apple.y - apple.size - 10, apple.size*2 * ratio, 4);
+        }
+        ctx.fillStyle = "black";
+        ctx.font = "12px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("Apple", apple.x, apple.y + apple.size + 15);
+        // Draw variant label
+        if (apple.variant === "gold") {
+            ctx.fillStyle = "gold";
+            ctx.font = "bold 13px Arial";
+            ctx.fillText("Gold", apple.x, apple.y + apple.size + 30);
+        } else if (apple.variant === "fresh") {
+            ctx.fillStyle = "#ffe066";
+            ctx.font = "bold 13px Arial";
+            ctx.fillText("Fresh", apple.x, apple.y + apple.size + 30);
+        } else if (apple.variant === "rainbow") {
+            ctx.fillStyle = drawColor;
+            ctx.font = "bold 13px Arial";
+            ctx.fillText("Rainbow", apple.x, apple.y + apple.size + 30);
+        } else if (apple.variant === "shadow") {
+            let dist = Math.hypot(ant.x - apple.x, ant.y - apple.y);
+            if (dist < 200) {
+                ctx.fillStyle = "#222";
+                ctx.font = "bold 13px Arial";
+                ctx.fillText("Shadow", apple.x, apple.y + apple.size + 30);
+            }
+        }
+    });
+
+    // Draw mobs
+    mobs.forEach(mob => {
+        ctx.fillStyle = mob.color;
+        ctx.beginPath();
+        ctx.arc(mob.x, mob.y, mob.size, 0, Math.PI*2);
+        ctx.fill();
+        if (mob.showHp) {
+            ctx.fillStyle = "red";
+            ctx.fillRect(mob.x - mob.size, mob.y - mob.size - 10, mob.size*2, 4);
+            let ratio = Math.max(0, Math.min(1, mob.health / mob.maxHealth));
+            ctx.fillStyle = "lime";
+            ctx.fillRect(mob.x - mob.size, mob.y - mob.size - 10, mob.size*2 * ratio, 4);
+        }
+        ctx.fillStyle = "black";
+        ctx.font = "12px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText(mob.type.charAt(0).toUpperCase() + mob.type.slice(1), mob.x, mob.y + mob.size + 15);
+        // Draw variant if behemoth
+        if (mob.variant === "behemoth") {
+            ctx.fillStyle = "#7d3cff";
+            ctx.font = "bold 13px Arial";
+            ctx.fillText("Behemoth", mob.x, mob.y + mob.size + 30);
+        }
+    });
+
+    // Draw ant
+    ctx.save();
+    ctx.translate(ant.x, ant.y);
+    ctx.rotate(ant.angle);
+    ctx.fillStyle = "black";
+    ctx.beginPath();
+    ctx.arc(10*ant.sizeScale, 0, 8*ant.sizeScale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 0, 7*ant.sizeScale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-12*ant.sizeScale, 0, 10*ant.sizeScale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Username below ant
+    ctx.save();
+    ctx.font = "bold 22px Arial";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#252525";
+    ctx.fillText(username, ant.x, ant.y + 28 + ant.sizeScale * 18);
+    ctx.restore();
+
+    // Ant life bar
+    ctx.fillStyle = "red";
+    ctx.fillRect(ant.x - 20, ant.y - 40, 40, 6);
+    ctx.fillStyle = "lime";
+    ctx.fillRect(ant.x - 20, ant.y - 40, 40 * (ant.health / ant.maxHealth), 6);
+
+    ctx.restore();
+}
+
+// Game loop
+function loop() {
+    if (!gameStarted) return; // Don't run game logic until started
+    if (gameOver) {
+        draw();
+        ctx.save();
+        ctx.globalAlpha = 0.7;
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = "#b00";
+        ctx.font = "bold 64px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("GAME OVER", canvas.width/2, canvas.height/2);
+        ctx.restore();
+        restartBtn.style.display = "block"; // Show restart button
+        menuBtn.style.display = "block";   // Show menu button
+        return;
+    }
+    restartBtn.style.display = "none"; // Hide restart button during play
+    menuBtn.style.display = "none";    // Hide menu button during play
+    updateAnt();
+    updateMobs();
+    draw();
+    requestAnimationFrame(loop);
+}
+
+restartBtn.onclick = function() {
+    // Reset only the ant and stats, NOT the world or mobs/foods
+    ant.x = Math.random() * worldWidth;
+    ant.y = Math.random() * worldHeight;
+    ant.speed = 5;
+    ant.angle = 0;
+    ant.level = 1;
+    ant.xp = 0;
+    ant.xpToNext = 10;
+    ant.health = 100;
+    ant.maxHealth = 100;
+    ant.damage = 5;
+    ant.sizeScale = 1;
+    score = 0;
+    statsDiv.textContent = `Level: 1 | XP: 0/10 | HP: 100/100 | DMG: 5`;
+    scoreDiv.textContent = "Score: 0";
+    restartBtn.style.display = "none";
+    menuBtn.style.display = "none";
+    gameOver = false;
+    loop();
+};
+
+menuBtn.onclick = function() {
+    // Hide game UI, show main menu, reset only ant and stats
+    mainMenu.style.display = "flex";
+    scoreDiv.style.display = "none";
+    statsDiv.style.display = "none";
+    restartBtn.style.display = "none";
+    menuBtn.style.display = "none";
+    gameStarted = false;
+    gameOver = false;
+    ant.x = Math.random() * worldWidth;
+    ant.y = Math.random() * worldHeight;
+    ant.speed = 5;
+    ant.angle = 0;
+    ant.level = 1;
+    ant.xp = 0;
+    ant.xpToNext = 10;
+    ant.health = 100;
+    ant.maxHealth = 100;
+    ant.damage = 5;
+    ant.sizeScale = 1;
+    score = 0;
+    statsDiv.textContent = `Level: 1 | XP: 0/10 | HP: 100/100 | DMG: 5`;
+    scoreDiv.textContent = "Score: 0";
+    // DO NOT clear foods, cookies, apples, mobs
+};
+</script>
+</body>
+</html>
